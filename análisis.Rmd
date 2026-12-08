@@ -1,0 +1,465 @@
+---
+title: '**Análisis de resultados en escala de autoestima de Rosenberg**'
+author: '**Mario Vega**'
+date: '19/12/2025'
+output:
+  pdf_document:
+    latex_engine: xelatex # compilador compatible con caracteres Unicode (≪, ≥, ω, χ, etc)
+header-includes: \usepackage{float}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = FALSE,
+  tidy = TRUE,
+  
+  # Formato del código y resultados
+  tidy.opts = list(width.cutoff = 60),
+  collapse = FALSE, # mantiene el código fuente y su salida de texto en bloques separados
+  results = "hold", # agrupa todas las salidas de texto dentro de un mismo bloque de código y las muestra juntas al final
+  fig.show = "hold", # lo mismo con los gráficos
+  comment = NA, # evitar los prefijos ## en las salidas
+
+  # Configuración general de gráficos
+  fig.align = "center", 
+  fig.pos = "!htbp", #Permite a LaTeX distribuir los gráficos buscando una ubicación adecuada.
+  fig.keep = "all"   #Conserva todos los gráficos generados en un chunk
+)
+```
+
+El presente proyecto explorará a nivel psicométrico algunos resultados online de la *Rosenberg Self-Esteem Scale* (RSE; Rosenberg, 1965), cuyos datos han sido extraídos originalmente de https://openpsychometrics.org/_rawdata/ y materializados en el archivo ‘dataRSE.sav’ y el libro de codificación del proyecto (‘codebook.txt’). Podemos ver que la escala de Rosenberg refleja 5 ítems redactados de forma positiva y otros 5 de forma negativa (los cuales ya han sido invertidos en la base de datos), todo ello agrupado bajo una estructura unidimensional del test.
+
+Además, revisando el 'codebook.txt', vemos que una variable incluye el país de referencia de cada participante, deducido a partir de geolocalización IP de la empresa MaxMind. 
+
+## 1 - Carga, preparación y depuración de datos
+
+Comenzamos por cargar el documento en formato SPSS
+```{r}
+library(haven)
+datos <- read_sav(file="dataRSE.sav")
+```
+
+Comprobamos el volumen de participantes en el proyecto.
+```{r}
+cat("El número de sujetos en el proyecto es:", nrow(datos))
+```
+Vemos que el archivo incorpora casi 48.000 observaciones.
+
+El rango escalar de los ítems de la RSE incluye el valor 0 como `no answer`, el cual puede comprometer futuros cálculos. Por ello, lo más prudente es convertir posibles resultados con puntuación 0 a valores perdidos.
+```{r}
+# Recodificar 0 = no answer como NA
+items <- paste0("Q", 1:10)
+
+datos[items] <- lapply(datos[items], function(x) {
+  x[x == 0] <- NA
+  x
+})
+```
+
+A colación con los valores NA, comprobamos si existen valores faltantes en el dataset.
+```{r}
+any(is.na(datos))
+```
+Vamos a revisar la cantidad de NAs existentes, valorando una posible depuración:
+```{r}
+# número de filas con NAs
+filas <- sum(rowSums(is.na(datos)) > 0)
+    # > 0 cuenta el total de filas; en su ausencia cuenta el total de NAs
+cat("Número de filas con NAs:", filas, "\n")
+
+# número de columnas con NAs
+cat("Reparto de NAs por columna:", "\n")
+data.frame(
+  variable = names(datos),
+  n_na     = colSums(is.na(datos)),              
+  pct_na   = round(colMeans(is.na(datos))*100, 2)
+)
+```
+La cantidad de observaciones con NAs (2.328) no compromete un porcentaje elevado del proyecto, por lo que a priori no se realizará ninguna transformación adicional ni depuración: simplemente aislaremos dichos valores en futuros cálculos, o ignoraremos sus observaciones. Además, atendiendo a la estructura de respuesta Likert (`0=no answer, 1=strongly disagree, 2=disagree, 3=agree, and 4=strongly agree`) no se contempla reconvertir a puntuaciones Likert neutras o medias (no existe un valor intermedio entre `2=disagree` y `3=agree`).
+
+## 2 - Análisis iniciales
+
+### 2.1 - Exploración geográfica
+
+Vamos a explorar ahora el reparto geográfico de todos los participantes del test. Por tanto, extraeremos el top 5 de países con más participantes en el presente proyecto.
+```{r}
+top5 <- head(sort(table(datos$country), decreasing = TRUE), 5)
+top5_df <- data.frame(
+  País = names(top5),
+  Participantes = as.vector(top5)
+)
+
+cat("Los 5 países con más volumen de participantes fueron:", "\n")
+top5_df
+```
+Estados Unidos encabeza la participación del top 5 (22.451 personas), seguido de Gran Bretaña con 6.672, Canadá con 2.941, Australia (2.378) y finalmente India con 1.299 personas. Por tanto, la distribución geográfica de las observaciones muestra una concentración especialmente elevada de participantes  del proyecto cuyas direcciones IP se encuentran geolocalizadas en países anglosajones.
+
+**Aclaración:** La variable `country` procede de una geolocalización IP, no de una declaración de nacionalidad. Por ello los países con mayor participación no permiten establecer por sí solos la procedencia cultural o lingüística de los participantes.
+
+### 2.2 - Análisis descriptivo mediante submuestras
+
+Dividiremos los participantes totales en dos submuestras compuestas por aproximadamente el 50% de los participantes. Asignamos la primera mitad de los participantes del ID = 1 al ID = 24000 a un dataframe con nombre ‘submuestra1’ y la segunda mitad de participantes (ID > 24000) a otro dataframe con nombre ‘submuestra2’.
+```{r}
+submuestra1 <- subset(datos, ID <= 24000)
+submuestra2 <- subset(datos, ID > 24000)
+```
+
+Obtendremos **puntuaciones descriptivas** de los participantes en cuanto a **‘gender’** (`1=male, 2=female, 3=other`) **y ‘age’ para cada submuestra**.
+
+Primero de todo consultamos si en la variable 'gender' existen valores 0 (`0=none was chosen`) confirmando que no.
+```{r}
+any(datos$gender == 0, na.rm = TRUE)
+# na.rm=TRUE para evitar NA en la salida (en caso de presencia NAs)
+```
+
+Preparamos una tabla para mostrar los resultados sugeridos.
+```{r}
+# DESCRIPCIÓN ESTADÍSTICA GENDER
+gsub1 <- table(submuestra1$gender)
+gsub2 <- table(submuestra2$gender)
+
+# Función para obtener frecuencia absoluta y porcentaje
+genero <- function(x, categoria) {
+  n <- sum(x == categoria, na.rm = TRUE)
+  p <- round(n / sum(!is.na(x)) * 100, 1)
+  sprintf("%d (%.1f%%)", n, p)
+}
+
+
+# DESCRIPCIÓN ESTADÍSTICA AGE
+asub1M <- round(mean(submuestra1$age, na.rm=TRUE), 2)
+asub1S <- round(sd(submuestra1$age, na.rm=TRUE), 2)
+
+asub2M <- round(mean(submuestra2$age, na.rm=TRUE), 2)
+asub2S <- round(sd(submuestra2$age, na.rm=TRUE), 2)
+
+
+# TABLA FINAL
+tabla <- data.frame(
+  Muestra = c("Submuestra 1", "Submuestra 2"),
+  Hombres = c(
+    genero(submuestra1$gender, 1),
+    genero(submuestra2$gender, 1)
+  ),
+  Mujeres = c(
+    genero(submuestra1$gender, 2),
+    genero(submuestra2$gender, 2)
+  ),
+  Otro = c(
+    genero(submuestra1$gender, 3),
+    genero(submuestra2$gender, 3)
+  ),
+  M = c(asub1M, asub2M),
+  DT = c(asub1S, asub2S)
+)
+
+
+# PRESENTACIÓN DE LA TABLA
+library(knitr)
+library(kableExtra)
+
+kable(
+  tabla,
+  format = "latex",
+  col.names = c(
+    "Muestra",
+    "Hombres n (%)",
+    "Mujeres n (%)",
+    "Otro n (%)",
+    "M",
+    "DT"
+  ),
+  align = "c",
+  caption = NULL
+) %>%
+  add_header_above(c(
+    " " = 1,
+    "Género" = 3,
+    "Edad" = 2
+  )) %>%
+  kable_styling(full_width = FALSE) %>%
+  footnote(
+    general = "Nota: M = media; DT = desviación típica.",
+    general_title = ""
+  )
+```
+
+## 3 - Análisis Factorial
+
+### 3.1 - AFE para submuestra 1
+
+Con la **‘submuestra1’**, aplicaremos un **Análisis Factorial exploratorio (AFE)** para poder determinar la estructura factorial del test.
+
+Emplearemos la matriz de correlaciones policóricas entre ítems, el análisis paralelo para determinar el número de factores, el ULS (Mínimos Cuadrados no Ponderados) como método de estimación, y (si es necesaria) una rotación oblicua. 
+
+\vspace{1em}
+
+**1º - Matriz correlaciones policóricas y Pruebas de Barlett y KMO**
+
+Comenzamos calculando la matriz y comprobamos la idoneidad de un AFE mediante las pruebas KMO (informa de la adecuación de las correlaciones para realizar un análisis factorial) y de Barlett (rechaza la hipótesis de que la matriz de correlaciones sea una matriz identidad).
+```{r}
+library(psych)
+# preparación items submuestra1
+items1 <- data.frame(
+  submuestra1$Q1,
+  submuestra1$Q2,
+  submuestra1$Q3,
+  submuestra1$Q4,
+  submuestra1$Q5,
+  submuestra1$Q6,
+  submuestra1$Q7,
+  submuestra1$Q8,
+  submuestra1$Q9,
+  submuestra1$Q10
+  )
+
+items1 <- na.omit(items1) #lo más funcional aquí es eliminar casos con NA
+
+# calculamos matriz
+matriz <- polychoric(items1)$rho # extraemos solo la matriz de correlac.
+
+# hacemos las Pruebas
+cortest.bartlett(matriz, n = nrow(items1))
+KMO(matriz)
+```
+Los resultados Bartlett y KMO respaldan la adecuación de la matriz de correlaciones para realizar un AFE:
+
+- Bartlett: p-valor = 0 es un redondeo: significa p < 0,0001
+- KMO: su valor global es 0.93: Excelente (>=0,90)
+
+Opcionalmente, aplicamos **estimación de la fiabilidad** mediante **coeficiente omega de McDonald** y observaremos gráficamente su comportamiento. Existen 2 tipos de coeficiente Omega:
+
+- Omega Total ($ \omega t$): calcula la fiabilidad atribuible a todos los factores comunes (cuánta varianza de las puntuaciones se explica por factores comunes)
+
+- Omega Jerárquico ($ \omega h$): fiabilidad atribuible sólo al factor general (cuánta varianza de las puntuaciones se explica por un factor general, descontando los factores específicos).
+
+Teniendo en cuenta que desconocemos la estructura dimensional de la escala utilizada (solamente el uso de 5 ítems redactados de forma positiva y 5 de forma negativa) y el posterior AFE en consecuencia, estudiaremos el coeficiente Omega Total y utilizando una solución unidimensional (1 factor en `nfactors`).
+```{r}
+cat("El coeficiente omega total para la fiabilidad es:")
+psych::omega(matriz, nfactors = 1, plot = FALSE)$omega.tot
+
+omega <- psych::omega(matriz)
+
+```
+El coeficiente de fiabilidad es 0,937, lo cual podría sugerir fiabilidad de la escala utilizada, en forma de consistencia interna alta. Adicionalmente, vemos que el coeficiente muestra un factor general (g) y 3 factores específicos (F1, F2 y F3), aunque ello no demuestra que la escala tenga 3 dimensiones empíricas. Esto puede deberse a la configuración actual del test, con 5 ítems redactados positivamente, y otros 5 negativamente, aunque éstos ya se han invertido (en caso contrario, la formulación negativa de algunos ítems podría introducir varianza de método).
+
+\vspace{1em}
+
+**2º - AFE**
+
+Evaluamos el AFE mediante análisis paralelo
+```{r}
+# Análs. paralelo con ULS
+fa.parallel(matriz, n.obs=nrow(items1), fm="uls", fa="fa")
+```
+El análisis sugiere 4 factores, aunque gráficamente se aprecia la influencia mayormente de entre 1 y 2 factores sobre el conjunto de datos (lo cual se ajustaría más a la concepción dimensional del *Rosenberg Self-Esteem Scale*). Este resultado puede o no ser consistente con la teoría original de la escala de autoestima Rosenberg (que típicamente es unidimensional), pero al aplicar el test a una muestra muy amplia y diversa (como 24.000 sujetos), pueden emerger subdimensiones espurias o estructuras más complejas por variabilidad, detalles de medición, o efectos metodológicos asociados a la formulación de los ítems (diferencias en la comprensión, aquiescencia o patrones de respuesta ante afirmaciones positivas y negativas).
+
+Por eso será importante interpretar los ítems que cargan en cada factor tras el AFE.
+
+Teniendo en cuenta esta situación **¿Conviene usar rotación oblicua? Sí rotundo**:
+
+- Cuando hay más de un factor, lo 1º es preguntarse si esperamos que estén correlacionados.
+
+- En psicometría (especialmente con constructos como la autoestima), los factores rara vez son ortogonales (independientes entre sí).
+
+- Una rotación oblicua permite detectar correlaciones entre factores, y ofrece resultados más realistas y útiles en contextos psicológicos.
+
+Por tanto, aplicaremos la rotación oblicua sobre los 4 factores sugeridos en el AFE.
+
+\vspace{1em}
+
+**3º- Rotación oblicua sobre 4 factores**
+```{r}
+fa(items1,
+   nfactors = 4,
+   rotate = "oblimin",
+   fm = "uls",
+   cor = "poly") #parámetro opcional (no es necesario mencionarlo explícitamente)
+```
+Vemos que el factor 1 cargaría los ítems Q3 y Q5. El factor 2 los ítems Q1, Q2, y Q4. Factor 3 a Q8, Q9 y Q10, y el cuarto a Q6 y Q7. Esta distribución es interesante porque parece existir cierta agrupación asociada a la redacción positiva o negativa de los ítems. Sin embargo, no podemos concluir directamente que existan 4 dimensiones psicológicas de autoestima.
+
+Los 4 factores explican un 72% de la varianza total (`Cumulative Var`), lo cual es excelente. Pero solo los 2 primeros factores explican más del 40% (`Proportion Explained`), lo cual (en línea de reflexiones anteriores) sugiere que podríamos explorar también una solución más parsimoniosa (2 factores), especialmente si la teoría apoya unidimensionalidad. Ningún ítem presenta saturación factorial (>40) en 2 factores. Los residuos no comprometen el ajuste del modelo [RMSR = <0,05].
+
+Por tanto, probaremos el AFE sobre 2 factores.
+
+\vspace{1em}
+
+**4º- Rotación oblicua SOBRE 2 FACTORES**
+```{r}
+fa(items1,
+   nfactors = 2,
+   rotate = "oblimin",
+   fm = "uls",
+   cor = "poly")
+```
+Observamos resultados que ofrecen una solución más sencilla desde un punto de vista de dimensionalidad, ya que ésta refleja ser más simple y parsimoniosa (coincidiendo además con una perspectiva uni o bidimensional del la *Rosenberg Self-Esteem Scale*). Sin embargo, presenta un RMSEA de 0,125, que refleja un ajuste técnico deficiente.
+
+\vspace{1em}
+
+**CONCLUSIÓN:** El AFE sugirió en primera instancia la presencia de 4 factores, así como la necesidad de introducir rotación oblicua en el análisis factorial (factores no independientes, sino correlacionados), mostrando el modelo buen ajuste. Sin embargo, se observó que 2 de esos 4 factores explicaban gran parte de la varianza, por lo que se ejecutó un AFE sobre 2 factores posteriormente, reflejando simplicidad, aunque mucho peor ajuste en base al RMSEA. Es por ello que conviene enfocar ambos modelos como soluciones exploratorias, con la idoneidad de perfeccionar el modelo.
+
+### 3.2 - AFC para submuestra 2
+
+En el modelo propuesto se especifican 2 factores correlacionados: P, que agrupa los ítems formulados positivamente (Q1, Q2, Q4, Q6 y Q7), y N, que agrupa los ítems formulados negativamente (Q3, Q5, Q8, Q9 y Q10). Conviene señalar que las puntuaciones de los diez ítems ya están orientadas en el mismo sentido, de modo que una puntuación elevada representa una mayor autoestima en todos ellos. Por tanto, esta agrupación responde a la formulación de los enunciados y no a la medición de dos dimensiones opuestas de autoestima (no estamos midiendo 2 dimensiones opuestas del constructo).
+
+Con la ‘submuestra2’, realizaremos un Análisis Factorial Confirmatorio (AFC) para contrastar el modelo de 2 factores correlacionados, planteado a partir de algunas de las observaciones e hipótesis expuestas en el apartado 3.1. Emplearemos como método de estimación el WLSMV (Mínimos cuadrados ponderados ajustados por media y varianza). 
+```{r}
+# preparac. items submuestra2
+items2 <- na.omit(submuestra2[, c("Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10")])
+
+#AFC
+library(lavaan)
+#**Modelo a priori
+modelo <- 'P =~ Q1 + Q2 + Q4 + Q6 + Q7
+           N =~ Q3 + Q5 + Q8 + Q9 + Q10'
+ajuste <- cfa(modelo,
+              data = items2,
+              estimator = "WLSMV",
+              ordered = TRUE)
+summary(ajuste, standardized = TRUE, fit.measures = TRUE)
+
+```
+Los resultados indican que el modelo de 2 factores correlacionados planteado no presenta un ajuste adecuado a los datos en submuestra2. Los valores robustos (de CFI, TLI, RMSEA) no son buenos, pues ninguno confirma ajuste, salvo SRMR. Los valores no robustos, aunque algo mejores (pues CFI y TLI son aceptados) no son los mejores para sacar conclusiones firmes.
+
+Es importante **tener en cuenta que el ajuste deficiente de un modelo no demuestra la falta de validez de la escala**: demuestra que la estructura factorial especificada no reproduce adecuadamente la matriz de relaciones observada entre los ítems, pero no implica falta de validez del instrumento.
+
+\vspace{1em}
+
+**CONCLUSIÓN** El AFC realizado sobre la segunda submuestra no respalda adecuadamente la estructura propuesta de 2 factores correlacionados. Aunque el SRMR presenta un valor favorable (0,042), los índices robustos CFI (0,918), TLI (0,892) y RMSEA (0,135) reflejan un ajuste insuficiente. Por tanto, los resultados no permiten confirmar la estructura factorial planteada, siendo necesario explorar modelos alternativos que contemplen tanto la dimensionalidad del constructo como los posibles efectos asociados a la formulación positiva y negativa de los ítems, entre otras cuestiones.
+
+## 4 - Invariancia de la medida
+
+### 4.1 - Funcionamiento Diferencial de los Ítems (DIF) entre hombre y mujeres
+
+Partiendo de la totalidad de la muestra, generaremos una ‘submuestra3’ que incluya únicamente los hombres (`gender = 1`) y las mujeres (`gender = 2`). Con ella, realizaremos un estudio del funcionamiento diferencial de los ítems (**DIF**) **según el género** de los participantes mediante regresión logística ordinal y el criterio Chi cuadrado con alpha = 0.01.
+
+En principio no se va emplear `na.omit(submuestra3)` para las observaciones del DIF, ya que corremos el riesgo de eliminar cualquier fila que tenga al menos un valor ausente en cualquier columna de datos, no solamente en los 10 ítems de autoestima (por ejemplo, un participante con respuestas completas en los 10 ítems, pero sin edad registrada, también quedaría excluido).
+```{r}
+submuestra3 <- datos[datos$gender %in% c(1, 2), ]
+
+# 1º preparamos objetos
+genero <- submuestra3$gender
+respuestas <- submuestra3[, c("Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10")]
+
+# 2º aplicamos DIF
+library(lordif)
+DIFgenero <- lordif(respuestas,
+                    group = genero,
+                    criterion = "Chisqr",
+                    alpha = 0.01,
+                    minCell = 5)
+print(DIFgenero)
+```
+Vemos que **todos los items presentan DIF**. Analizando la tabla de comparación de modelos con Chi-cuadr, obtenemos, por ejemplo:
+
+- **Ítem 1** (o también 4, 5, 7, 9 y 10) confirma **DIF Uniforme** [\(\alpha \) < 0.01 en modelos 1-2 y 1-3, pero > 0.01 en modelo 2-3]:  *"el grupo tiene un efecto sobre el ítem".* El género tiene un efecto sistemático en la probabilidad de respuesta al ítem, independientemente del nivel de autoestima. Esto no cambia a lo largo del continuo de la habilidad (Autoestima), por eso no se detecta DIF No Uniforme.
+
+- **Ítem 2** (o también 3) confirma **DIF Total (Uniforme y No-Uniforme)** [\(\alpha \) < 0.01 en los tres modelos comparativos]: *"la probabilidad de respuesta varía entre hombres y mujeres incluso controlando por la habilidad latente, y además esa diferencia cambia según el nivel de la habilidad"*. Hay diferencias en el funcionamiento del ítem entre hombres-mujeres, y éstas varían según el nivel de autoestima. Esto lo convierte en un ítem con funcionamiento diferencial complejo.
+
+- **Ítem 6** (o también 8) confirma **DIF No Uniforme** [\(\alpha \) < 0.01 en modelos 1-3 y 2-3]: *"la relación entre nivel de habilidad y respuesta cambia según el grupo"*. No se observa un efecto sistemático del género en las respuestas cuando se controla el nivel de autoestima (es decir, no hay DIF uniforme), pero sí existe una interacción entre género y el nivel de autoestima latente. En otras palabras, la pendiente de la curva de probabilidad de respuesta cambia según el grupo, lo que sugiere que el ítem puede estar captando la autoestima de forma diferente dependiendo del sexo del participante"
+
+Finalmente, y para respaldar los resultados, **evaluaremos el tamaño del efecto**, para saber la **magnitud del DIF**.
+```{r}
+#aplicar cambio en R2 de McFadden
+DIFgenero_difs_r2 <- lordif(respuestas,
+                            group = genero,
+                            criterion = "R2",
+                            alpha = 0.01,
+                            minCell = 5)
+summary(DIFgenero_difs_r2)
+```
+Para ubicar al lector en las métricas: `pseudo12.McFadden` implica DIF Uniforme (efecto sistemático del grupo), `pseudo13.McFadden` implica DIF Total (Unif. + No-Unif.), y `pseudo23.McFadden` DIF No Uniforme (interacción grupo × habilidad).
+
+Analizando los resultados, ningún ítem fue marcado como DIF (`$flag` FALSE en los 10 ítems), y **no se detectaron ítems con magnitud significativa de DIF** basada en el criterio de pseudo-R² de McFadden (todos los cambios < 0.02). Por tanto, aunque algunos ítems mostraron diferencias estadísticamente significativas en el análisis chi-cuadrado, éstas no se traducen en diferencias relevantes en la práctica, dada su magnitud tan reducida: esto puede deberse al aplicar el análisis con una muestra tan grande. En definitiva, no se identifican evidencias de DIF de magnitud relevante en los ítems de la escala.
+
+### 4.2 - Análisis de DIF en función del país (Canadá y Australia)
+
+Anteriormente, se hallaron los 5 países con más ratio de participantes en la presente escala, siendo Canadá y Australia, respectivamente, el tercer y cuarto país con más observaciones en el estudio. Aprovechando la pertenencia de ambos a naciones de habla inglesa, así como ciertas similitudes culturales (miembros de la Commonwealth, países enormes con grandes extensiones poco pobladas, etc), vamos a aprovechar para elaborar un par de análisis comparativos en este último apartado.
+
+Sin embargo, retomando la aclaración inicial, debemos tener presente la **limitación general del estudio**: se trata de una muestra de participación online, no de una muestra probabilística representativa de las poblaciones nacionales.
+
+#### 4.2.1 - Puntuaciones en autoestima en función del país
+
+Vamos a obtener una comparativa en las puntuaciones en autoestima de los participantes ubicados en Canadá y Australia, cuyas métricas se evaluarán en forma de puntuación media y su desviación típica.
+
+En este sentido, retomando la escala original (5 ítems redactados positivamente y 5 negativamente) conviene **invertir los 5 ítems "negativos"** de la escala original (equivalentes a Q3, Q5, Q8, Q9 y Q10) para lograr unicidad y coherencia en la dirección de autoestima, siendo medida de manera positiva. Sin embargo, recordamos que **esta eventualidad ya ha sido realizada**, según el 'codebook.txt'. De esta manera, atendiendo al rango de puntuación escalar, mayor puntuación = mayor autoestima: 
+
+- Puntuaciones próximas a 1: menor autoestima.
+
+- Puntuaciones próximas a 4: mayor autoestima.
+
+**Detalle:** No dispones de baremos, puntos de corte ni referencias normativas adicionales para la medición de los niveles de autoestima, por lo que nos basaremos únicamente en este enfoque para una descripción estadística aproximativa de los niveles en autoestima.
+
+Seleccionamos los datos correspondientes a los participantes canadiendses y australianos:
+```{r}
+library(dplyr)
+
+datos <- datos %>%
+  filter(country %in% c("CA", "AU"))
+```
+
+Ahora sí, obtenemos los valores promedio y de dispersión de cada país. Usaremos `na.rm=TRUE`, por lo que algunos participantes pueden tener una media calculada sobre 9 ítems y otros sobre 10, por ejemplo: no es un error de ejecución, pero conviene tener presente que las puntuaciones individuales no necesariamente se habrán calculado sobre el mismo número de respuestas.
+```{r}
+# preparamos el conjunto de ítems para operar después
+autoestima <- c("Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10")
+
+# organizamos los datos de cada país por separado
+datos_AU <- datos %>% filter(country %in% c("AU"))
+datos_CA <- datos %>% filter(country %in% c("CA"))
+
+# operamos sobre cada país
+datos_AU$Media_Autoestima <- rowMeans(datos_AU[autoestima], na.rm = TRUE)
+media_AU <- mean(datos_AU$Media_Autoestima, na.rm = TRUE)
+desv_AU <- sd(datos_AU$Media_Autoestima, na.rm = TRUE)
+
+datos_CA$Media_Autoestima <- rowMeans(datos_CA[autoestima], na.rm = TRUE)
+media_CA <- mean(datos_CA$Media_Autoestima, na.rm = TRUE)
+desv_CA <- sd(datos_CA$Media_Autoestima, na.rm = TRUE)
+
+cat("La media y desviación estándar de autoestima obtenida en Canadá, han sido, respectivamente,",
+    "\n", round(media_CA, 2), " y ", round(desv_CA, 2), "\n")
+cat("La media y desviación estándar de autoestima obtenida en Australia, han sido, respectivamente,",
+    "\n", round(media_AU, 2), " y ", round(desv_AU, 2), "\n")
+```
+Observamos una leve dispersión mayor en las puntuaciones canadienses (los cuales, adicionalmente, suponen una muestra algo mayor que la australiana: 2.941 sujetos frente a 2.378, respectivamente), si bien las puntuaciones generales de ambos países en torno a la autoestima son muy similares: puntuación media de 2,62 puntos sobre 4 para Canadá, y de 2,57 para Australia, y desviaciones típicas de 0,71 para Canadá y 0,67 para Australia. No obstante, estos resultados describen exclusivamente a los participantes incluidos en la muestra online y no deben interpretarse como estimaciones representativas de las respectivas poblaciones nacionales.
+
+Complementamos con una comparativa visual de la distribución de puntuación media en el test de los participantes de ambos países
+```{r, out.height='0.75\\textheight', out.width='1\\linewidth'}
+# panel gráfico para 1 fila y 2 columnas
+par(mfrow = c(1,2))
+
+# primer histograma
+hist(datos_CA$Media_Autoestima,
+     main = "Medias autoestima Canadá",
+     xlab = "Autoestima",
+     col = "red")
+
+# segundo histograma
+hist(datos_AU$Media_Autoestima,
+     main = "Medias autoestima Australia",
+     xlab = "Autoestima",
+     col = "darkblue"
+     )
+```
+
+#### 4.2.2 - DIF en función del país
+
+Para finalizar, vamos a aplicar un análisis de invariancia de la medida en torno al ítem (DIF) entre los canadienses y los australianos. En otras palabras, comprobar si la posible nacionalidad o el país desde el que se ha cumplimentado el test determina algún comportamiento en torno a los ítems de la escala de autoestima de Rosengberg.
+
+El DIF será mediante Regresión Logística Ordinal con criterio Chi cuadrado (alpha = 0,01). Mantendremos el mismo criterio de no aplicar `na.omit()` sobre la muestra, siguiendo la justificación aportada en el apartado 4.1.
+```{r}
+datos <- datos[datos$country %in% c("CA", "AU"), ]
+
+país <- datos$country
+respuestas <- datos[, c("Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10")]
+
+DIFpaís <- lordif(respuestas,
+                  group = país,
+                  criterion = "Chisqr",
+                  alpha = 0.01,
+                  minCell = 5)
+print(DIFpaís)
+```
+El análisis de DIF mediante regresión logística ordinal no identifica ningún ítem con funcionamiento diferencial entre los participantes de Canadá y Australia, según el criterio Chi-cuadrado y el nivel de significación establecido (\(\alpha \) = 0,01). Por ello, este resultado no aporta evidencias de DIF detectable en los 10 ítems bajo el procedimiento empleado, sugiriendo por tanto invariancia de la medida en este punto, aunque ello no permite demostrar por sí solo la invariancia completa de la escala entre ambos grupos.
