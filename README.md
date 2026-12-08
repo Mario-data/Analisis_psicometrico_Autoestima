@@ -28,8 +28,8 @@ The project examines its factorial structure, reliability, item functioning and 
 
 **Comparación descriptiva de autoestima:**
 
-- Canadá: M = 2.62; DT = 0.71 (n = 2,941).
-- Australia: M = 2.57; DT = 0.67 (n = 2,378).
+- Canadá: M = 2.62; DT = 0.71 (n = 2941).
+- Australia: M = 2.57; DT = 0.67 (n = 2378).
 
 ### Insights relevantes
 
